@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>テキサスホールデム拡張版</title>
+<style>
+body{font-family:Arial;background:#0b6623;color:#fff;padding:20px}
+.card{display:inline-block;width:60px;height:90px;border-radius:8px;background:#fff;color:#000;margin:4px;position:relative;box-shadow:0 4px 8px rgba(0,0,0,0.5)}
+.card.red{color:#c00}
+.card .corner{position:absolute;font-size:14px;font-weight:bold}
+.card .tl{top:6px;left:6px}
+.card .br{bottom:6px;right:6px;transform:rotate(180deg)}
+.card .center{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:26px}
+.back{background:repeating-linear-gradient(45deg,#1e3c72,#1e3c72 10px,#2a5298 10px,#2a5298 20px)}
+.hand{margin-bottom:12px}
+button{padding:8px 14px;margin-right:8px;font-size:15px}
+#log{margin-top:15px;background:#003b14;padding:10px;min-height:120px}
+</style>
+</head>
+<body>
+<h1>テキサスホールデム（CPU思考付き）</h1>
+
+<div class="hand">
+<h2>あなた（役: <span id="pRole">-</span> / チップ: <span id="pChips"></span>）</h2>
+<div id="player"></div>
+</div>
+
+<div class="hand"><h2>CPU1（チップ:<span id="c1Chips"></span>）</h2><div id="cpu1"></div></div>
+<div class="hand"><h2>CPU2（チップ:<span id="c2Chips"></span>）</h2><div id="cpu2"></div></div>
+<div class="hand"><h2>CPU3（チップ:<span id="c3Chips"></span>）</h2><div id="cpu3"></div></div>
+
+<div class="hand"><h2>コミュニティカード</h2><div id="board"></div></div>
+
+<button onclick="startGame()">開始</button>
+<button onclick="playerAction('call')">コール</button>
+<button onclick="playerAction('raise')">レイズ(+20)</button>
+<button onclick="playerAction('fold')">フォールド</button>
+<button onclick="nextPhase()">次フェーズ</button>
+<button onclick="showdown()">ショーダウン</button>
+
+<div id="log"></div>
+
+<script>
+// ===== DOM =====
+const playerDiv = document.getElementById('player');
+const boardDiv  = document.getElementById('board');
+const logDiv    = document.getElementById('log');
+const pRole     = document.getElementById('pRole');
+const pChips    = document.getElementById('pChips');
+const c1Chips   = document.getElementById('c1Chips');
+const c2Chips   = document.getElementById('c2Chips');
+const c3Chips   = document.getElementById('c3Chips');
+
+// ===== Game State =====
+const suits = ['♠','♥','♦','♣'];
+const ranks = [2,3,4,5,6,7,8,9,10,'J','Q','K','A'];
+let deck = [], board = [], phase = 0, pot = 0, betSize = 10;
+let folded = [false,false,false,false];
+let player = [], cpu = [[],[],[]];
+let chips = [100,100,100,100];
+
+// ===== Utilities =====
+function rankValue(r){ if(typeof r === 'number') return r; if(r === 'A') return 14; return 10; }
+function createDeck(){
+  deck = [];
+  for(const s of suits) for(const r of ranks) deck.push({suit:s, rank:r, value:rankValue(r)});
+  deck.sort(() => Math.random() - 0.5);
+}
+
+// ===== Game Flow =====
+function startGame(){
+  createDeck(); board = []; pot = 0; phase = 0; betSize = 10;
+  folded = [false,false,false,false];
+  player = [deck.pop(), deck.pop()];
+  for(let i=0;i<3;i++) cpu[i] = [deck.pop(), deck.pop()];
+  render(false); updateRole(); log('ゲーム開始（プリフロップ）');
+}
+
+function playerAction(act){
+  if(folded[0]) return;
+  if(act === 'fold'){ folded[0] = true; log('あなたはフォールド'); }
+  if(act === 'call' && chips[0] >= betSize){ chips[0] -= betSize; pot += betSize; log('あなたはコール'); }
+  if(act === 'raise' && chips[0] >= betSize + 20){ betSize += 20; chips[0] -= betSize; pot += betSize; log('あなたはレイズ（'+betSize+'）'); }
+  cpuActions(); updateChips(); checkEarlyWin();
+}
+
+function cpuActions(){
+  cpu.forEach((h,i)=>{
+    if(folded[i+1]) return;
+    const r = handRank([...h, ...board]);
+    if(r.score < 100){ folded[i+1] = true; }
+    else if(r.score < 300 && chips[i+1] >= betSize){ chips[i+1] -= betSize; pot += betSize; }
+    else if(chips[i+1] >= betSize + 10){ betSize += 10; chips[i+1] -= betSize; pot += betSize; }
+  });
+  checkEarlyWin();
+}
+
+function nextPhase(){
+  phase++;
+  if(phase === 1) board.push(deck.pop(), deck.pop(), deck.pop());
+  if(phase === 2 || phase === 3) board.push(deck.pop());
+  render(false); updateRole(); log(['フロップ','ターン','リバー'][phase-1]);
+}
+
+function showdown(){
+  if(checkEarlyWin()) return;
+  render(true);
+  const hands = [player, ...cpu].map((h,i)=> folded[i] ? null : handRank([...h, ...board]));
+  let best = -1, winner = -1;
+  hands.forEach((h,i)=>{ if(h && h.score > best){ best = h.score; winner = i; }});
+  if(winner >= 0){ chips[winner] += pot; log((winner===0?'あなた':'CPU'+winner)+'の勝利（'+hands[winner].name+'）'); }
+  pot = 0; updateChips();
+}
+
+function checkEarlyWin(){
+  const active = folded.map(f => !f);
+  if(active.filter(v=>v).length === 1){
+    const winner = active.indexOf(true);
+    chips[winner] += pot; pot = 0; updateChips();
+    log((winner===0?'あなた':'CPU'+winner)+'の勝利（全員フォールド）');
+    return true;
+  }
+  return false;
+}
+
+// ===== Render =====
+function render(open){
+  playerDiv.innerHTML = player.map(cardHTML).join('');
+  for(let i=0;i<3;i++) document.getElementById('cpu'+(i+1)).innerHTML = cpu[i].map(c => open ? cardHTML(c) : backHTML()).join('');
+  boardDiv.innerHTML = board.map(cardHTML).join('');
+  updateChips();
+}
+
+function cardHTML(c){
+  const red = (c.suit==='♥'||c.suit==='♦') ? 'red' : '';
+  return `<div class="card ${red}"><div class="corner tl">${c.rank}${c.suit}</div><div class="center">${c.suit}</div><div class="corner br">${c.rank}${c.suit}</div></div>`;
+}
+
+function backHTML(){
+  return `<div class="card back"></div>`;
+}
+
+function updateChips(){
+  pChips.innerText = chips[0];
+  c1Chips.innerText = chips[1];
+  c2Chips.innerText = chips[2];
+  c3Chips.innerText = chips[3];
+}
+function log(t){ logDiv.innerText = t; }
+function updateRole(){ if(player.length){ const r = handRank([...player, ...board]); pRole.innerText = r.name; }}
+
+// ===== Hand Evaluation =====
+function handRank(cards){
+  const vals = cards.map(c=>c.value).sort((a,b)=>a-b);
+  const suitsA = cards.map(c=>c.suit);
+  const counts = {}; vals.forEach(v=>counts[v]=(counts[v]||0)+1);
+  const freq = Object.values(counts).sort((a,b)=>b-a);
+  const flush = new Set(suitsA).size === 1;
+  const uniq = [...new Set(vals)];
+  let straight = false;
+  for(let i=0;i<=uniq.length-5;i++) if(uniq[i+4] === uniq[i] + 4) straight = true;
+  if(uniq.includes(14) && uniq.slice(0,4).toString() === '2,3,4,5') straight = true;
+  if(straight && flush) return {score:800,name:'ストレートフラッシュ'};
+  if(freq[0] === 4) return {score:700,name:'フォーカード'};
+  if(freq[0] === 3 && freq[1] === 2) return {score:600,name:'フルハウス'};
+  if(flush) return {score:500,name:'フラッシュ'};
+  if(straight) return {score:400,name:'ストレート'};
+  if(freq[0] === 3) return {score:300,name:'スリーカード'};
+  if(freq[0] === 2 && freq[1] === 2) return {score:200,name:'ツーペア'};
+  if(freq[0] === 2) return {score:100,name:'ワンペア'};
+  return {score:vals.reduce((a,b)=>a+b,0),name:'ハイカード'};
+}
+</script>
+</body>
+</html>
